@@ -100,3 +100,19 @@ create index if not exists leads_ad_idx on public.leads(ad_id);
 do $$ begin
   alter publication supabase_realtime add table public.leads;
 exception when duplicate_object then null; end $$;
+
+-- ===== Códigos de anúncio (cadastro rápido) =====
+create table if not exists public.ad_codes (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  code text not null unique check (code = upper(code)),   -- ex.: TELA-VERAO
+  campaign text not null,
+  adset text,
+  ad text,
+  source text not null default 'Meta Ads',
+  active boolean not null default true
+);
+alter table public.leads add column if not exists ad_code text;
+alter table public.ad_codes enable row level security;
+drop policy if exists "auth all ad_codes" on public.ad_codes;
+create policy "auth all ad_codes" on public.ad_codes for all to authenticated using (true) with check (true);
