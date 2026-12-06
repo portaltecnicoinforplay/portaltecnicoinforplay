@@ -62,7 +62,11 @@ Deno.serve(async (req) => {
     for (const p of parseMetaPayload(body)) {
       const { data: exists } = await sb.from("leads").select("id").eq("channel", p.channel).eq("external_id", p.external_id).maybeSingle();
       if (exists) continue; // contato já é lead: não duplica (a Meta reenvia eventos)
-      const ad = p.ad_id ? await lookupAd(p.ad_id) : {};
+      let ad: Record<string, string | null | undefined> = p.ad_id ? await lookupAd(p.ad_id) : {};
+      if (p.ad_id) { // cruza o ID do anúncio com a aba "Códigos" do CRM (preenche o que a Graph API não trouxe)
+        const { data: code } = await sb.from("ad_codes").select("code,campaign,adset,ad").eq("ad_id", p.ad_id).maybeSingle();
+        if (code) ad = { ...ad, ad_code: code.code, campaign: ad.campaign || code.campaign, adset: ad.adset || code.adset, ad: ad.ad || code.ad };
+      }
       const ig = p.channel === "instagram" ? await lookupIg(p.external_id) : {};
       const { data: lead, error } = await sb.from("leads")
         .upsert(toLeadRow(p, ad, ig), { onConflict: "channel,external_id", ignoreDuplicates: true }).select("id").maybeSingle();

@@ -60,6 +60,7 @@ export function toLeadRow(p, ad = {}, ig = {}) {
     campaign: p.from_ad ? campaign : null,
     ad: p.from_ad ? (ad.ad || p.ad_headline || null) : null,
     adset: ad.adset || null, campaign_id: ad.campaign_id || null,
+    ad_code: ad.ad_code || null,
     ad_id: p.ad_id, ad_headline: p.ad_headline, source_url: p.source_url, ctwa_clid: p.ctwa_clid,
     first_message: p.first_message, stage: "novo",
     next_action: "Responder lead", next_action_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),

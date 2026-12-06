@@ -116,3 +116,8 @@ alter table public.leads add column if not exists ad_code text;
 alter table public.ad_codes enable row level security;
 drop policy if exists "auth all ad_codes" on public.ad_codes;
 create policy "auth all ad_codes" on public.ad_codes for all to authenticated using (true) with check (true);
+
+-- ===== ID do anúncio (Meta) em cada código =====
+-- Permite ao webhook identificar campanha/anúncio pelo source_id mesmo sem token da Graph API.
+alter table public.ad_codes add column if not exists ad_id text;
+create unique index if not exists ad_codes_ad_id_uidx on public.ad_codes(ad_id);   -- NULL = sem ID, não conflita

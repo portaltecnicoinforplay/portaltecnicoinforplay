@@ -351,7 +351,7 @@ function codesHTML(){
   <div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><h3>Códigos de anúncio</h3><button class="btn red" id="nc">+ Novo código</button></div>
    ${st.codesErr?`<div class="err">${esc(st.codesErr)}</div>`:""}
    <table><tr><th>Código</th><th>Campanha</th><th>Conjunto</th><th>Anúncio</th><th>Origem</th><th>Leads</th><th></th></tr>
-   ${st.codes.map(c=>`<tr style="${c.active===false?"opacity:.5":""}"><td><b>${esc(c.code)}</b>${c.active===false?" <small>(inativo)</small>":""}</td><td>${esc(c.campaign)}</td><td>${esc(c.adset||"—")}</td><td>${esc(c.ad||"—")}</td><td>${esc(c.source)}</td><td>${cnt(c)}</td>
+   ${st.codes.map(c=>`<tr style="${c.active===false?"opacity:.5":""}"><td><b>${esc(c.code)}</b>${c.active===false?" <small>(inativo)</small>":""}${c.ad_id?`<br><small>ID ${esc(c.ad_id)}</small>`:""}</td><td>${esc(c.campaign)}</td><td>${esc(c.adset||"—")}</td><td>${esc(c.ad||"—")}</td><td>${esc(c.source)}</td><td>${cnt(c)}</td>
    <td style="white-space:nowrap"><button class="btn sm ghost" data-cm="${c.id}">Copiar mensagem</button> ${sp?`<button class="btn sm ghost" data-cl="${c.id}">Copiar link</button> `:""}<button class="btn sm ghost" data-ce="${c.id}">Editar</button></td></tr>`).join("")||'<tr><td colspan=7 class="empty">Nenhum código ainda. Clique em "+ Novo código".</td></tr>'}</table>
    ${sp?"":'<div class="note">Dica: preencha <code>STORE_PHONE</code> em config.js para também gerar o link wa.me pronto do anúncio.</div>'}</div>`}
 function bindCodes(){
@@ -369,6 +369,8 @@ function openCode(id){
    <div class="w"><label>Campanha *</label><input name="campaign" required value="${esc(c.campaign)}" placeholder="Nome igual ao do gerenciador de anúncios"></div>
    <div><label>Conjunto de anúncios</label><input name="adset" value="${esc(c.adset||"")}"></div>
    <div><label>Anúncio / criativo</label><input name="ad" value="${esc(c.ad||"")}"></div>
+   <div class="w"><label>ID do anúncio na Meta (opcional)</label><input name="ad_id" inputmode="numeric" placeholder="ex.: 120256701276600159" value="${esc(c.ad_id||"")}">
+    <div class="note">No Gerenciador: aba Anúncios → coluna "ID do anúncio". Use o ID do <b>anúncio</b> (não da campanha nem do conjunto). Serve para quando o WhatsApp estiver na API oficial.</div></div>
    <div class="w"><label><input type="checkbox" name="active" ${c.active!==false?"checked":""} style="width:auto"> Ativo (aparece na detecção do cadastro rápido)</label></div></div>
    <div class="note">Alterar campanha/anúncio aqui não muda leads já cadastrados.</div></div>
   <div class="mf"><span>${id?'<button type="button" class="btn sm ghost" id="cd">Excluir</button>':""}</span><button class="btn red">Salvar</button></div></form>`;
@@ -377,7 +379,10 @@ function openCode(id){
   $("#cf").onsubmit=async ev=>{ev.preventDefault();const f=new FormData(ev.target),code=normTxt(f.get("code")).trim();
     if(!/^[A-Z0-9-]{3,20}$/.test(code)){alert("Código inválido: use de 3 a 20 letras, números ou hífen, sem espaços.");return}
     if(st.codes.some(x=>x.code===code&&x.id!==id)){alert("Esse código já existe.");return}
-    try{await db.saveCode({...(id?c:{}),code,campaign:f.get("campaign").trim(),adset:f.get("adset").trim()||null,ad:f.get("ad").trim()||null,source:f.get("source"),active:!!f.get("active")});
+    const adId=String(f.get("ad_id")||"").replace(/\s/g,"");
+    if(adId&&!/^\d{10,25}$/.test(adId)){alert("ID do anúncio inválido: use só números (costuma ter 18 dígitos).");return}
+    if(adId&&st.codes.some(x=>x.ad_id===adId&&x.id!==id)){alert("Esse ID de anúncio já está em outro código.");return}
+    try{await db.saveCode({...(id?c:{}),code,campaign:f.get("campaign").trim(),adset:f.get("adset").trim()||null,ad:f.get("ad").trim()||null,ad_id:adId||null,source:f.get("source"),active:!!f.get("active")});
       dl.close();await loadCodes();renderView()}catch(e){alert("Erro ao salvar: "+e.message)}}}
 function quickAdd(){
   const dl=$("#dlg");
