@@ -79,3 +79,24 @@ on conflict (id) do nothing;
 -- (idempotente; rode também em bancos já existentes)
 alter table public.leads add column if not exists first_contact_at timestamptz;
 alter table public.leads add column if not exists closed_at timestamptz;
+
+-- ===== Leads automáticos (WhatsApp / Instagram via Meta) =====
+-- (idempotente; rode também em bancos já existentes)
+alter table public.leads alter column phone drop not null;            -- Instagram não fornece telefone
+alter table public.leads add column if not exists channel text not null default 'whatsapp';  -- whatsapp | instagram | outro
+alter table public.leads add column if not exists external_id text;   -- wa_id (WhatsApp) ou IGSID (Instagram); evita duplicar
+alter table public.leads add column if not exists ig_username text;
+alter table public.leads add column if not exists ad_id text;          -- ID do anúncio (Meta)
+alter table public.leads add column if not exists adset text;
+alter table public.leads add column if not exists campaign_id text;
+alter table public.leads add column if not exists ad_headline text;
+alter table public.leads add column if not exists source_url text;
+alter table public.leads add column if not exists ctwa_clid text;
+alter table public.leads add column if not exists first_message text;
+create unique index if not exists leads_channel_ext_uidx on public.leads(channel, external_id);  -- NULL = lead manual, não conflita
+create index if not exists leads_ad_idx on public.leads(ad_id);
+
+-- Realtime: lead novo aparece na tela sem recarregar.
+do $$ begin
+  alter publication supabase_realtime add table public.leads;
+exception when duplicate_object then null; end $$;

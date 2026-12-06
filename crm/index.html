@@ -76,6 +76,7 @@ label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-botto
 .hl b{font-size:22px;min-width:38px;text-align:right}.hl .grow{flex:1}
 .ok{color:#166534}.warn{color:#a40e13}
 .note{font-size:12px;color:var(--mut);margin-top:8px}
+#toast{position:fixed;right:16px;bottom:16px;background:#166534;color:#fff;padding:10px 14px;border-radius:10px;font-weight:700;z-index:120;display:none;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 #tip{position:fixed;pointer-events:none;background:#191919;color:#fff;padding:7px 10px;border-radius:6px;font-size:12px;z-index:100;display:none;max-width:260px;white-space:pre-line}
 @media(max-width:700px){.fg{grid-template-columns:1fr}.board{grid-template-columns:repeat(6,80vw)}}
 </style>
@@ -83,7 +84,7 @@ label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-botto
 <body>
 <div id="app"></div>
 <dialog id="dlg"></dialog>
-<div id="tip"></div>
+<div id="tip"></div><div id="toast"></div>
 
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -93,6 +94,7 @@ label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-botto
 const STAGES=[
   {id:"novo",name:"Novo"},{id:"atendimento",name:"Em atendimento"},{id:"orcamento",name:"Orçamento enviado"},
   {id:"negociacao",name:"Negociação"},{id:"ganho",name:"Ganho"},{id:"perdido",name:"Perdido"}];
+const CHANNELS={whatsapp:"WhatsApp",instagram:"Instagram",outro:"Outro"};
 const SOURCES=["Meta Ads","Google Ads","Orgânico","Indicação","Outro"];
 const LOST=["Preço","Sem resposta","Comprou em outro lugar","Sem interesse/curioso","Fora da área","Outro"];
 const CFG=window.CRM_CONFIG||{};
@@ -103,6 +105,8 @@ const $=(s,r=document)=>r.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const brl=n=>(Number(n)||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const normPhone=p=>{let d=String(p||"").replace(/\D/g,"");if(d.length===10||d.length===11)d="55"+d;return d};
+const contactBtn=(l,cls="")=>l.phone?`<a ${cls?`class="${cls}" style="text-decoration:none" `:""}href="${waLink(l.phone,l.name)}" target="_blank" rel="noopener" title="Abrir WhatsApp">WhatsApp</a>`
+  :l.ig_username?`<a ${cls?`class="${cls}" style="text-decoration:none" `:""}href="https://instagram.com/${encodeURIComponent(l.ig_username)}" target="_blank" rel="noopener" title="Abrir perfil no Instagram">Instagram</a>`:"";
 const fmtPhone=p=>{const d=normPhone(p);const m=d.match(/^55(\d{2})(\d{4,5})(\d{4})$/);return m?`(${m[1]}) ${m[2]}-${m[3]}`:p};
 const waLink=(p,name)=>`https://wa.me/${normPhone(p)}?text=${encodeURIComponent(`Olá ${name.split(" ")[0]}, tudo bem? Aqui é da InforPlay.`)}`;
 const fmtDT=d=>d?new Date(d).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
@@ -137,6 +141,7 @@ if(DEMO){
     async session(){return (await sb.auth.getSession()).data.session},
     async login(email,pw){ck(await sb.auth.signInWithPassword({email,password:pw}))},
     async logout(){await sb.auth.signOut()},
+    subscribe(cb){sb.channel("leads-novos").on("postgres_changes",{event:"INSERT",schema:"public",table:"leads"},p=>cb(p.new)).subscribe()},
     async profiles(){return ck(await sb.from("profiles").select("id,name").order("name"))},
     async leads(){return ck(await sb.from("leads").select("*").order("created_at",{ascending:false}).limit(5000))},
     async save(l){const {id,created_at,updated_at,...f}=l;
@@ -148,6 +153,7 @@ if(DEMO){
 }
 
 /* ============ Estado ============ */
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",6000)}
 const st={tab:"funil",leads:[],q:"",src:"",camp:"",owner:"",days:30,me:null,profiles:[]};
 const pname=id=>st.profiles.find(p=>p.id===id)?.name||"";
 const first=n=>String(n||"").split(" ")[0];
@@ -158,6 +164,9 @@ async function boot(){
   st.me=s.user;
   try{st.profiles=await db.profiles()}catch(e){st.profiles=[]}
   await refresh();
+  if(!st.live){st.live=true;
+    if(db.subscribe)db.subscribe(l=>{toast(`🔔 Novo lead: ${l.name}${l.campaign?" • "+l.campaign:""}`);if(!$("#dlg").open)refresh()});
+    setInterval(()=>{if(!DEMO&&!$("#dlg").open&&!document.hidden)refresh()},60000)}
 }
 async function refresh(){
   try{st.leads=await db.leads()}catch(e){alert("Erro ao carregar: "+e.message)}
@@ -169,7 +178,7 @@ const filtered=()=>st.leads.filter(l=>{
   if(st.owner==="me"&&l.owner!==st.me?.id)return false;
   if(st.owner==="none"&&l.owner)return false;
   if(st.owner&&!["me","none"].includes(st.owner)&&l.owner!==st.owner)return false;
-  if(st.q){const q=st.q.toLowerCase();if(![l.name,l.phone,l.interest,l.campaign,l.ad].some(v=>String(v||"").toLowerCase().includes(q)))return false}
+  if(st.q){const q=st.q.toLowerCase();if(![l.name,l.phone,l.ig_username,l.interest,l.campaign,l.ad,l.ad_headline].some(v=>String(v||"").toLowerCase().includes(q)))return false}
   return true});
 
 /* ============ Render ============ */
@@ -186,7 +195,7 @@ function render(){
   $("#app").innerHTML=`${DEMO?'<div class="demo">MODO DEMO — dados salvos só neste navegador. Configure o Supabase em crm/config.js para uso real.</div>':""}
   <header><div class="hd"><h1>CRM InforPlay</h1>
    <nav class="tabs">${[["funil","Funil"],["follow","Follow-ups"],["painel","Painel"],["rel","Relatórios"]].map(([k,n])=>`<button class="tab ${st.tab===k?"on":""}" data-tab="${k}">${n}</button>`).join("")}</nav>
-   <span class="sp"></span><button class="btn red" id="nl">+ Novo lead</button>
+   <span class="sp"></span>${DEMO?'<button class="btn" id="sim" title="Simula um lead chegando de um anúncio Meta">🧪 Simular lead da Meta</button>':""}<button class="btn red" id="nl">+ Novo lead</button>
    ${DEMO?"":`<span style="color:#ddd">${esc(pname(st.me?.id)||st.me?.email||"")}</span><button class="btn" id="out">Sair</button>`}</div></header>
   <main>
    <div class="filters">
@@ -197,6 +206,13 @@ function render(){
    </div><div id="view"></div></main>`;
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;render()});
   $("#nl").onclick=()=>openLead();
+  if($("#sim"))$("#sim").onclick=async()=>{
+    const ads=[["Troca de tela - Verão","Público A","Criativo vídeo 1"],["Notebook lento","Público B","Criativo foto 2"],["Remarketing","Público Visitantes","Criativo carrossel"]];
+    const [c,as,ad]=ads[Math.floor(Math.random()*3)],ig=Math.random()<.3,n=Math.floor(Math.random()*9e7+1e7);
+    const l=await db.save({name:ig?"Cliente Instagram":"WhatsApp +5511 9"+String(n).slice(0,4)+"-"+String(n).slice(4,8),channel:ig?"instagram":"whatsapp",
+      external_id:"sim"+n,phone:ig?null:"55119"+n,ig_username:ig?"cliente"+String(n).slice(0,4):null,source:"Meta Ads",campaign:c,adset:as,ad,ad_id:"1203"+String(n).slice(0,6),
+      first_message:"Oi, vi o anúncio. Quanto custa?",stage:"novo",next_action:"Responder lead",next_action_at:new Date(Date.now()+6e5).toISOString()});
+    await db.addAct(l.id,"sistema","Lead criado automaticamente (simulação de anúncio Meta).");toast("🔔 Novo lead simulado: "+l.name);refresh()};
   if($("#out"))$("#out").onclick=async()=>{await db.logout();boot()};
   $("#q").oninput=e=>{st.q=e.target.value;renderView()};
   $("#fs").onchange=e=>{st.src=e.target.value;renderView()};
@@ -222,11 +238,11 @@ function fuBadge(l){
 function cardHTML(l){
   const i=STAGES.findIndex(s=>s.id===l.stage),nx=STAGES[i+1];
   return`<div class="card" draggable="true" data-id="${l.id}">
-   <b>${esc(l.name)}</b><div>${esc(l.interest||"—")}</div>
-   <div><span class="tag">${esc(l.source)}</span>${l.campaign?`<span class="tag">${esc(l.campaign)}</span>`:""}${l.value?`<span class="tag g">${brl(l.value)}</span>`:""}${l.owner&&pname(l.owner)?`<span class="tag o">👤 ${esc(first(pname(l.owner)))}</span>`:""}</div>
+   <b>${esc(l.name)}</b><div>${esc(l.interest||(l.first_message?"“"+l.first_message.slice(0,60)+"”":"—"))}</div>
+   <div>${l.external_id?'<span class="tag" title="Entrou automaticamente">🤖</span>':""}<span class="tag">${l.channel==="instagram"?"Instagram":"WhatsApp"}</span><span class="tag">${esc(l.source)}</span>${l.campaign?`<span class="tag">${esc(l.campaign)}</span>`:""}${l.value?`<span class="tag g">${brl(l.value)}</span>`:""}${l.owner&&pname(l.owner)?`<span class="tag o">👤 ${esc(first(pname(l.owner)))}</span>`:""}</div>
    <div>${fuBadge(l)}</div>
    <div class="cardf"><span>há ${ago(l.created_at)}</span><span>
-    <a href="${waLink(l.phone,l.name)}" target="_blank" rel="noopener" title="Abrir WhatsApp">WhatsApp</a>
+    ${contactBtn(l)}
     ${nx&&["novo","atendimento","orcamento"].includes(l.stage)?`<button data-adv="${l.id}" title="Avançar para ${nx.name}">▶</button>`:""}</span></div></div>`}
 function boardHTML(){
   const ls=filtered();
@@ -273,7 +289,7 @@ function followHTML(){
   return g.map(([t,a])=>`<div class="panel"><h3>${t} (${a.length})</h3>${a.sort((x,y)=>(x.next_action_at||"").localeCompare(y.next_action_at||"")).map(l=>`
    <div class="fu"><div class="grow"><b>${esc(l.name)}</b> <span class="tag">${stageName(l.stage)}</span><br><small>${esc(l.interest||"")} ${l.campaign?"• "+esc(l.campaign):""}</small></div>
    <div>${l.next_action_at?`${fmtDT(l.next_action_at)}<br><small>${esc(l.next_action||"")}</small>`:""}</div>
-   <a class="btn sm ghost" href="${waLink(l.phone,l.name)}" target="_blank" rel="noopener" style="text-decoration:none">WhatsApp</a>
+   ${contactBtn(l,"btn sm ghost")}
    <button class="btn sm" data-open="${l.id}">Abrir</button></div>`).join("")||'<div class="empty">Nada aqui.</div>'}</div>`).join("")}
 function bindFollow(){document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>openLead(b.dataset.open))}
 
@@ -370,6 +386,8 @@ function painelHTML(){
   /* origem / campanha */
   const gi=g=>g.map(o=>({k:o.k,v:o.n,txt:`${o.n} · ${o.w} venda${o.w===1?"":"s"}`,tip:`${o.k}\nLeads: ${o.n}\nChegaram a orçamento: ${o.q}\nVendas: ${o.w} (${pct(o.w,o.n)})\nReceita: ${brl(o.rev)}`}));
   const gcamp=gi(groupBy(C,l=>l.campaign||"(sem campanha)")),gsrc=gi(groupBy(C,l=>l.source||"Outro"));
+  const gch=gi(groupBy(C,l=>CHANNELS[l.channel]||"WhatsApp")),gad=gi(groupBy(C.filter(l=>l.ad),l=>l.ad));
+  const auto=C.filter(l=>l.external_id).length,withAd=C.filter(l=>l.ad_id).length,metaN=C.filter(l=>l.source==="Meta Ads").length;
   /* saúde operacional */
   const open=ls.filter(isOpen),h1=Date.now()-36e5;
   const health=[
@@ -400,11 +418,13 @@ function painelHTML(){
    ${tile("Ticket médio",cur.ticket==null?"—":brl(cur.ticket),prev?dlt(cur.ticket,prev.ticket):"")}
    ${tile("Tempo até 1º atendimento",fmtMin(cur.fc),"","mediana — quanto menor, melhor")}
    ${tile("Ciclo médio de venda",cur.cycle==null?"—":cur.cycle.toFixed(1).replace(".",",")+" dias","","do lead até o fechamento")}
+   ${tile("Leads automáticos",auto,"",`${pct(auto,T)} do total · ${withAd} com anúncio identificado`)}
    ${tile("Pipeline em aberto",brl(pl.reduce((x,o)=>x+o.v,0)),"",open.length+" leads abertos")}</div>
   <div class="panel"><h3>Leads por ${unit} <small style="font-weight:400;color:var(--mut)">(${lbl})</small></h3>${serChart}</div>
   <div class="g2"><div class="panel"><h3>Funil de conversão</h3>${funil}<div class="note">Leads perdidos só entram em "Atendidos" se houve 1º contato registrado; nas etapas seguintes contam os que estão ou passaram por ela e não foram perdidos.</div></div>
    <div class="panel"><h3>Saúde da operação agora</h3>${health}</div></div><div class="gap"></div>
   <div class="g2"><div class="panel"><h3>Leads por campanha</h3>${rbars(gcamp)}</div><div class="panel"><h3>Leads por origem</h3>${rbars(gsrc)}</div></div><div class="gap"></div>
+  <div class="g2"><div class="panel"><h3>Leads por anúncio (criativo)</h3>${rbars(gad)}<div class="note">${metaN-withAd>0?`${metaN-withAd} lead(s) de Meta Ads sem anúncio identificado (cadastro manual ou sem rastreio).`:"Todos os leads de Meta Ads têm anúncio identificado."}</div></div><div class="panel"><h3>Leads por canal</h3>${rbars(gch)}</div></div><div class="gap"></div>
   <div class="g2"><div class="panel"><h3>Quando os leads chegam — hora do dia</h3>${colsSVG(hrs,hrs.map((_,i)=>i+"h"),(i,v)=>`${i}h às ${i}h59\n${v} lead${v===1?"":"s"}`,360,150)}</div>
    <div class="panel"><h3>Quando os leads chegam — dia da semana</h3>${colsSVG(wd,WD,(i,v)=>`${WD[i]}\n${v} lead${v===1?"":"s"}`,360,150)}</div></div><div class="gap"></div>
   <div class="g2"><div class="panel"><h3>Valor em aberto por etapa</h3>${rbars(pl)}<div class="note">${semVal} lead${semVal===1?"":"s"} aberto${semVal===1?"":"s"} sem valor estimado — preencha o valor no lead para o pipeline ficar fiel.</div></div>
@@ -428,13 +448,15 @@ document.addEventListener("mousemove",e=>{
 
 /* ============ Modal do lead ============ */
 async function openLead(id){
-  const l=id?st.leads.find(x=>x.id===id):{name:"",phone:"",source:"Meta Ads",campaign:"",ad:"",interest:"",value:"",stage:"novo",owner:st.me?.id||null,notes:"",next_action:"Primeiro contato",next_action_at:new Date(Date.now()+36e5).toISOString()};
+  const l=id?st.leads.find(x=>x.id===id):{name:"",phone:"",channel:"whatsapp",ig_username:"",source:"Meta Ads",campaign:"",ad:"",interest:"",value:"",stage:"novo",owner:st.me?.id||null,notes:"",next_action:"Primeiro contato",next_action_at:new Date(Date.now()+36e5).toISOString()};
   const dl=$("#dlg"),camps=[...new Set(st.leads.map(x=>x.campaign).filter(Boolean))];
   const acts=id?await db.acts(id):[];
   dl.innerHTML=`<form id="lf2"><div class="mh"><b>${id?esc(l.name):"Novo lead"}</b><button type="button" class="btn sm ghost" id="x">Fechar</button></div>
   <div class="mb"><div class="fg">
    <div><label>Nome *</label><input name="name" required value="${esc(l.name)}"></div>
-   <div><label>WhatsApp *</label><input name="phone" required inputmode="tel" placeholder="(11) 99999-9999" value="${esc(l.phone)}"></div>
+   <div><label>Canal</label><select name="channel">${Object.entries(CHANNELS).map(([k,n])=>`<option value="${k}" ${(l.channel||"whatsapp")===k?"selected":""}>${n}</option>`).join("")}</select></div>
+   <div><label>WhatsApp (obrigatório, exceto Instagram)</label><input name="phone" inputmode="tel" placeholder="(11) 99999-9999" value="${esc(l.phone||"")}"></div>
+   <div><label>@ do Instagram</label><input name="ig_username" placeholder="usuario (sem @)" value="${esc(l.ig_username||"")}"></div>
    <div><label>Origem</label><select name="source">${SOURCES.map(s=>`<option ${l.source===s?"selected":""}>${s}</option>`).join("")}</select></div>
    <div><label>Campanha</label><input name="campaign" list="cl" value="${esc(l.campaign)}"><datalist id="cl">${camps.map(c=>`<option value="${esc(c)}">`).join("")}</datalist></div>
    <div><label>Anúncio / criativo</label><input name="ad" value="${esc(l.ad)}"></div>
@@ -446,9 +468,14 @@ async function openLead(id){
    <div><label>Quando</label><input type="datetime-local" name="next_action_at" value="${toLocalInput(l.next_action_at)}"></div>
    ${l.stage==="perdido"?`<div class="w"><label>Motivo da perda</label><input name="lost_reason" value="${esc(l.lost_reason||"")}"></div>`:""}
    <div class="w"><label>Observações</label><textarea name="notes" rows="2">${esc(l.notes||"")}</textarea></div></div>
+   ${l.external_id||l.ad_id?`<div class="hist"><label>Origem rastreada automaticamente</label>
+    <div class="hi">${l.ad_id?`Anúncio: <b>${esc(l.ad||l.ad_headline||"—")}</b>${l.ad_headline&&l.ad_headline!==l.ad?` <small>(título: ${esc(l.ad_headline)})</small>`:""}<br>
+    Campanha: ${esc(l.campaign||"—")} ${l.adset?`• Conjunto: ${esc(l.adset)}`:""}<br><small>ID do anúncio: ${esc(l.ad_id)}${l.source_url?` • <a href="${esc(l.source_url)}" target="_blank" rel="noopener">ver anúncio</a>`:""}</small>`
+    :`Contato direto (sem anúncio identificado).`}
+    ${l.first_message?`<br><small>1ª mensagem:</small> “${esc(l.first_message)}”`:""}</div></div>`:""}
    ${id?`<div class="hist"><label>Adicionar nota ao histórico</label><div style="display:flex;gap:6px"><input id="nt" placeholder="Ex.: cliente pediu desconto à vista"><button type="button" class="btn sm" id="an">Adicionar</button></div>
    <div id="hl">${acts.map(a=>`<div class="hi"><small>${fmtDT(a.created_at)} • ${a.kind}${pname(a.user_id)?" • "+esc(pname(a.user_id)):""}</small><br>${esc(a.text)}</div>`).join("")||'<div class="empty">Sem histórico.</div>'}</div></div>`:""}</div>
-  <div class="mf"><span>${id?'<button type="button" class="btn sm ghost" id="del">Excluir</button> <a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="'+waLink(l.phone,l.name)+'">WhatsApp</a>':""}</span><button class="btn red">Salvar</button></div></form>`;
+  <div class="mf"><span>${id?'<button type="button" class="btn sm ghost" id="del">Excluir</button> '+contactBtn(l,"btn sm ghost")+'':""}</span><button class="btn red">Salvar</button></div></form>`;
   dl.showModal();
   $("#x").onclick=()=>dl.close();
   if(id){
@@ -456,12 +483,12 @@ async function openLead(id){
     $("#an").onclick=async()=>{const t=$("#nt").value.trim();if(!t)return;await db.addAct(id,"nota",t);openLead(id)}}
   $("#lf2").onsubmit=async ev=>{
     ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target));
-    const phone=normPhone(f.phone);
-    if(phone.length<12){alert("Telefone inválido. Use DDD + número.");return}
-    const dup=st.leads.find(x=>normPhone(x.phone)===phone&&x.id!==id);
+    const phone=f.phone.trim()?normPhone(f.phone):null,igu=f.ig_username.trim().replace(/^@/,"")||null;
+    if(phone?phone.length<12:!(f.channel==="instagram"&&igu)){alert(f.channel==="instagram"?"Informe o @ do Instagram ou o telefone.":"Telefone inválido. Use DDD + número.");return}
+    const dup=phone&&st.leads.find(x=>x.phone&&normPhone(x.phone)===phone&&x.id!==id);
     if(dup&&!confirm(`Já existe lead com esse telefone: ${dup.name} (${stageName(dup.stage)}). Salvar mesmo assim?`))return;
     const v=String(f.value||"").trim();
-    const data={...(id?l:{}),owner:f.owner||null,name:f.name.trim(),phone,source:f.source,campaign:f.campaign.trim()||null,ad:f.ad.trim()||null,
+    const data={...(id?l:{}),owner:f.owner||null,name:f.name.trim(),phone,channel:f.channel,ig_username:igu,source:f.source,campaign:f.campaign.trim()||null,ad:f.ad.trim()||null,
       interest:f.interest.trim()||null,stage:f.stage,notes:f.notes||null,
       value:v?parseFloat(v.replace(/\./g,"").replace(",",".")):null,
       next_action:f.next_action||null,next_action_at:f.next_action_at?new Date(f.next_action_at).toISOString():null,
@@ -469,7 +496,7 @@ async function openLead(id){
     if(["ganho","perdido"].includes(data.stage)){data.next_action=null;data.next_action_at=null}
     try{
       const saved=await db.save(stamp(id?l:null,data));
-      if(!id)await db.addAct(saved.id,"sistema",`Lead criado (${data.source}${data.campaign?" • "+data.campaign:""})`);
+      if(!id)await db.addAct(saved.id,"sistema",`Lead criado manualmente (${CHANNELS[data.channel]} • ${data.source}${data.campaign?" • "+data.campaign:""})`);
       else if(l.stage!==data.stage)await db.addAct(id,"etapa",`${stageName(l.stage)} → ${stageName(data.stage)}`);
       dl.close();refresh();
     }catch(e){alert("Erro ao salvar: "+e.message)}};
