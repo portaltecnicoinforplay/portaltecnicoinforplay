@@ -104,7 +104,8 @@ let db;
 if(DEMO){
   const L=k=>JSON.parse(localStorage.getItem(k)||"[]"),S=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
   db={
-    async session(){return {user:{email:"demo@local"}}},
+    async session(){return {user:{id:"demo",email:"demo@local"}}},
+    async profiles(){return [{id:"demo",name:"Você (demo)"}]},
     async login(){}, async logout(){},
     async leads(){return L("crm_leads")},
     async save(l){const a=L("crm_leads");const now=new Date().toISOString();
@@ -113,7 +114,7 @@ if(DEMO){
       S("crm_leads",a);return l},
     async remove(id){S("crm_leads",L("crm_leads").filter(x=>x.id!==id));S("crm_acts",L("crm_acts").filter(x=>x.lead_id!==id))},
     async acts(id){return L("crm_acts").filter(x=>x.lead_id===id).sort((a,b)=>b.created_at.localeCompare(a.created_at))},
-    async addAct(lead_id,kind,text){const a=L("crm_acts");a.push({id:uid(),lead_id,kind,text,created_at:new Date().toISOString()});S("crm_acts",a)}
+    async addAct(lead_id,kind,text){const a=L("crm_acts");a.push({id:uid(),lead_id,kind,text,user_id:st.me?.id,created_at:new Date().toISOString()});S("crm_acts",a)}
   };
 }else{
   const sb=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY);
@@ -122,21 +123,26 @@ if(DEMO){
     async session(){return (await sb.auth.getSession()).data.session},
     async login(email,pw){ck(await sb.auth.signInWithPassword({email,password:pw}))},
     async logout(){await sb.auth.signOut()},
+    async profiles(){return ck(await sb.from("profiles").select("id,name").order("name"))},
     async leads(){return ck(await sb.from("leads").select("*").order("created_at",{ascending:false}).limit(5000))},
-    async save(l){const {id,created_at,updated_at,owner,...f}=l;
+    async save(l){const {id,created_at,updated_at,...f}=l;
       return id?ck(await sb.from("leads").update(f).eq("id",id).select().single()):ck(await sb.from("leads").insert(f).select().single())},
     async remove(id){ck(await sb.from("leads").delete().eq("id",id))},
     async acts(id){return ck(await sb.from("activities").select("*").eq("lead_id",id).order("created_at",{ascending:false}))},
-    async addAct(lead_id,kind,text){ck(await sb.from("activities").insert({lead_id,kind,text}))}
+    async addAct(lead_id,kind,text){ck(await sb.from("activities").insert({lead_id,kind,text,user_id:st.me?.id}))}
   };
 }
 
 /* ============ Estado ============ */
-const st={tab:"funil",leads:[],q:"",src:"",camp:"",days:30};
+const st={tab:"funil",leads:[],q:"",src:"",camp:"",owner:"",days:30,me:null,profiles:[]};
+const pname=id=>st.profiles.find(p=>p.id===id)?.name||"";
+const first=n=>String(n||"").split(" ")[0];
 
 async function boot(){
   const s=await db.session();
   if(!s)return renderLogin();
+  st.me=s.user;
+  try{st.profiles=await db.profiles()}catch(e){st.profiles=[]}
   await refresh();
 }
 async function refresh(){
@@ -146,6 +152,9 @@ async function refresh(){
 const filtered=()=>st.leads.filter(l=>{
   if(st.src&&l.source!==st.src)return false;
   if(st.camp&&l.campaign!==st.camp)return false;
+  if(st.owner==="me"&&l.owner!==st.me?.id)return false;
+  if(st.owner==="none"&&l.owner)return false;
+  if(st.owner&&!["me","none"].includes(st.owner)&&l.owner!==st.owner)return false;
   if(st.q){const q=st.q.toLowerCase();if(![l.name,l.phone,l.interest,l.campaign,l.ad].some(v=>String(v||"").toLowerCase().includes(q)))return false}
   return true});
 
@@ -164,11 +173,12 @@ function render(){
   <header><div class="hd"><h1>CRM InforPlay</h1>
    <nav class="tabs">${[["funil","Funil"],["follow","Follow-ups"],["rel","Relatórios"]].map(([k,n])=>`<button class="tab ${st.tab===k?"on":""}" data-tab="${k}">${n}</button>`).join("")}</nav>
    <span class="sp"></span><button class="btn red" id="nl">+ Novo lead</button>
-   ${DEMO?"":'<button class="btn" id="out">Sair</button>'}</div></header>
+   ${DEMO?"":`<span style="color:#ddd">${esc(pname(st.me?.id)||st.me?.email||"")}</span><button class="btn" id="out">Sair</button>`}</div></header>
   <main>
    <div class="filters">
     <input id="q" placeholder="Buscar nome, telefone, serviço, campanha…" value="${esc(st.q)}">
     <select id="fs"><option value="">Todas as origens</option>${SOURCES.map(s=>`<option ${st.src===s?"selected":""}>${s}</option>`).join("")}</select>
+    <select id="fo"><option value="">Todos os responsáveis</option><option value="me" ${st.owner==="me"?"selected":""}>Meus leads</option>${st.profiles.filter(p=>p.id!==st.me?.id).map(p=>`<option value="${p.id}" ${st.owner===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}<option value="none" ${st.owner==="none"?"selected":""}>Sem responsável</option></select>
     <select id="fc"><option value="">Todas as campanhas</option>${camps.map(s=>`<option ${st.camp===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
    </div><div id="view"></div></main>`;
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;render()});
@@ -176,6 +186,7 @@ function render(){
   if($("#out"))$("#out").onclick=async()=>{await db.logout();boot()};
   $("#q").oninput=e=>{st.q=e.target.value;renderView()};
   $("#fs").onchange=e=>{st.src=e.target.value;renderView()};
+  $("#fo").onchange=e=>{st.owner=e.target.value;renderView()};
   $("#fc").onchange=e=>{st.camp=e.target.value;renderView()};
   renderView();
 }
@@ -197,7 +208,7 @@ function cardHTML(l){
   const i=STAGES.findIndex(s=>s.id===l.stage),nx=STAGES[i+1];
   return`<div class="card" draggable="true" data-id="${l.id}">
    <b>${esc(l.name)}</b><div>${esc(l.interest||"—")}</div>
-   <div><span class="tag">${esc(l.source)}</span>${l.campaign?`<span class="tag">${esc(l.campaign)}</span>`:""}${l.value?`<span class="tag g">${brl(l.value)}</span>`:""}</div>
+   <div><span class="tag">${esc(l.source)}</span>${l.campaign?`<span class="tag">${esc(l.campaign)}</span>`:""}${l.value?`<span class="tag g">${brl(l.value)}</span>`:""}${l.owner&&pname(l.owner)?`<span class="tag o">👤 ${esc(first(pname(l.owner)))}</span>`:""}</div>
    <div>${fuBadge(l)}</div>
    <div class="cardf"><span>há ${ago(l.created_at)}</span><span>
     <a href="${waLink(l.phone,l.name)}" target="_blank" rel="noopener" title="Abrir WhatsApp">WhatsApp</a>
@@ -253,7 +264,7 @@ function reportHTML(){
   const rev=won.reduce((a,l)=>a+(Number(l.value)||0),0);
   const quoted=ls.filter(l=>["orcamento","negociacao","ganho"].includes(l.stage)).length;
   const conv=ls.length?won.length/ls.length*100:0;
-  const grp=key=>{const m={};ls.forEach(l=>{const k=l[key]||"(sem "+(key==="campaign"?"campanha":"dado")+")";
+  const grp=key=>{const m={};ls.forEach(l=>{const k=(key==="owner"?pname(l.owner):l[key])||(key==="owner"?"(sem responsável)":null)||"(sem "+(key==="campaign"?"campanha":"dado")+")";
     const o=m[k]||(m[k]={k,n:0,q:0,w:0,rev:0});o.n++;if(["orcamento","negociacao","ganho"].includes(l.stage))o.q++;
     if(l.stage==="ganho"){o.w++;o.rev+=Number(l.value)||0}});return Object.values(m).sort((a,b)=>b.n-a.n)};
   const tbl=(t,a)=>`<div class="panel"><h3>${t}</h3><table><tr><th>${t.split(" ")[1]}</th><th>Leads</th><th>Orçamentos</th><th>Ganhos</th><th>Conversão</th><th>Receita</th><th></th></tr>
@@ -264,14 +275,14 @@ function reportHTML(){
   <div class="kpis"><div class="kpi"><span>Leads</span><b>${ls.length}</b></div><div class="kpi"><span>Chegaram a orçamento</span><b>${quoted}</b></div>
   <div class="kpi"><span>Vendas ganhas</span><b>${won.length}</b></div><div class="kpi"><span>Conversão lead→venda</span><b>${conv.toFixed(1)}%</b></div>
   <div class="kpi"><span>Receita</span><b>${brl(rev)}</b></div><div class="kpi"><span>Ticket médio</span><b>${won.length?brl(rev/won.length):"—"}</b></div></div>
-  ${tbl("Por Campanha",grp("campaign"))}${tbl("Por Origem",grp("source"))}
+  ${tbl("Por Campanha",grp("campaign"))}${tbl("Por Origem",grp("source"))}${tbl("Por Responsável",grp("owner"))}
   <div class="panel"><h3>Motivos de perda</h3>${Object.entries(lostBy).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<div>${esc(k)}: <b>${n}</b></div>`).join("")||'<div class="empty">Nenhuma perda registrada.</div>'}</div>
   <div class="panel"><small>Custo por lead (CPL) e ROAS exigem importar o gasto das campanhas — próxima etapa. Sem o gasto, "conversão" e "receita" por campanha já mostram quais anúncios trazem venda, não só clique.</small></div>`}
 function bindReport(){$("#days").onchange=e=>{st.days=Number(e.target.value);renderView()}}
 
 /* ============ Modal do lead ============ */
 async function openLead(id){
-  const l=id?st.leads.find(x=>x.id===id):{name:"",phone:"",source:"Meta Ads",campaign:"",ad:"",interest:"",value:"",stage:"novo",notes:"",next_action:"Primeiro contato",next_action_at:new Date(Date.now()+36e5).toISOString()};
+  const l=id?st.leads.find(x=>x.id===id):{name:"",phone:"",source:"Meta Ads",campaign:"",ad:"",interest:"",value:"",stage:"novo",owner:st.me?.id||null,notes:"",next_action:"Primeiro contato",next_action_at:new Date(Date.now()+36e5).toISOString()};
   const dl=$("#dlg"),camps=[...new Set(st.leads.map(x=>x.campaign).filter(Boolean))];
   const acts=id?await db.acts(id):[];
   dl.innerHTML=`<form id="lf2"><div class="mh"><b>${id?esc(l.name):"Novo lead"}</b><button type="button" class="btn sm ghost" id="x">Fechar</button></div>
@@ -282,6 +293,7 @@ async function openLead(id){
    <div><label>Campanha</label><input name="campaign" list="cl" value="${esc(l.campaign)}"><datalist id="cl">${camps.map(c=>`<option value="${esc(c)}">`).join("")}</datalist></div>
    <div><label>Anúncio / criativo</label><input name="ad" value="${esc(l.ad)}"></div>
    <div><label>Interesse (serviço/produto)</label><input name="interest" value="${esc(l.interest)}"></div>
+   <div><label>Responsável</label><select name="owner"><option value="">— sem responsável —</option>${st.profiles.map(p=>`<option value="${p.id}" ${l.owner===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
    <div><label>Etapa</label><select name="stage">${STAGES.map(s=>`<option value="${s.id}" ${l.stage===s.id?"selected":""}>${s.name}</option>`).join("")}</select></div>
    <div><label>Valor estimado/fechado (R$)</label><input name="value" inputmode="decimal" value="${l.value||""}"></div>
    <div><label>Próxima ação</label><input name="next_action" value="${esc(l.next_action||"")}"></div>
@@ -289,7 +301,7 @@ async function openLead(id){
    ${l.stage==="perdido"?`<div class="w"><label>Motivo da perda</label><input name="lost_reason" value="${esc(l.lost_reason||"")}"></div>`:""}
    <div class="w"><label>Observações</label><textarea name="notes" rows="2">${esc(l.notes||"")}</textarea></div></div>
    ${id?`<div class="hist"><label>Adicionar nota ao histórico</label><div style="display:flex;gap:6px"><input id="nt" placeholder="Ex.: cliente pediu desconto à vista"><button type="button" class="btn sm" id="an">Adicionar</button></div>
-   <div id="hl">${acts.map(a=>`<div class="hi"><small>${fmtDT(a.created_at)} • ${a.kind}</small><br>${esc(a.text)}</div>`).join("")||'<div class="empty">Sem histórico.</div>'}</div></div>`:""}</div>
+   <div id="hl">${acts.map(a=>`<div class="hi"><small>${fmtDT(a.created_at)} • ${a.kind}${pname(a.user_id)?" • "+esc(pname(a.user_id)):""}</small><br>${esc(a.text)}</div>`).join("")||'<div class="empty">Sem histórico.</div>'}</div></div>`:""}</div>
   <div class="mf"><span>${id?'<button type="button" class="btn sm ghost" id="del">Excluir</button> <a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="'+waLink(l.phone,l.name)+'">WhatsApp</a>':""}</span><button class="btn red">Salvar</button></div></form>`;
   dl.showModal();
   $("#x").onclick=()=>dl.close();
@@ -303,7 +315,7 @@ async function openLead(id){
     const dup=st.leads.find(x=>normPhone(x.phone)===phone&&x.id!==id);
     if(dup&&!confirm(`Já existe lead com esse telefone: ${dup.name} (${stageName(dup.stage)}). Salvar mesmo assim?`))return;
     const v=String(f.value||"").trim();
-    const data={...(id?l:{}),name:f.name.trim(),phone,source:f.source,campaign:f.campaign.trim()||null,ad:f.ad.trim()||null,
+    const data={...(id?l:{}),owner:f.owner||null,name:f.name.trim(),phone,source:f.source,campaign:f.campaign.trim()||null,ad:f.ad.trim()||null,
       interest:f.interest.trim()||null,stage:f.stage,notes:f.notes||null,
       value:v?parseFloat(v.replace(/\./g,"").replace(",",".")):null,
       next_action:f.next_action||null,next_action_at:f.next_action_at?new Date(f.next_action_at).toISOString():null,

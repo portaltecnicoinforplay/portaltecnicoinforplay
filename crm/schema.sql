@@ -45,3 +45,32 @@ drop policy if exists "auth all leads" on public.leads;
 drop policy if exists "auth all activities" on public.activities;
 create policy "auth all leads" on public.leads for all to authenticated using (true) with check (true);
 create policy "auth all activities" on public.activities for all to authenticated using (true) with check (true);
+
+-- ===== Usuários / responsável pelo lead =====
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  name text not null
+);
+alter table public.profiles enable row level security;
+drop policy if exists "profiles read" on public.profiles;
+drop policy if exists "profiles update own" on public.profiles;
+create policy "profiles read" on public.profiles for select to authenticated using (true);
+create policy "profiles update own" on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+-- Cria o perfil automaticamente quando um usuário é criado.
+-- Nome vem do campo "User Metadata" {"name":"Maria"}; se vazio, usa o começo do e-mail.
+create or replace function public.handle_new_user() returns trigger as $$
+begin
+  insert into public.profiles(id,name)
+  values (new.id, coalesce(nullif(new.raw_user_meta_data->>'name',''), split_part(new.email,'@',1)))
+  on conflict (id) do nothing;
+  return new;
+end; $$ language plpgsql security definer set search_path = public;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Perfis para usuários que já existiam antes deste bloco:
+insert into public.profiles(id,name)
+select id, coalesce(nullif(raw_user_meta_data->>'name',''), split_part(email,'@',1)) from auth.users
+on conflict (id) do nothing;
