@@ -68,7 +68,7 @@ label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-botto
 .g2 .panel{margin-bottom:0}.gap{height:12px}
 @media(max-width:900px){.g2{grid-template-columns:1fr}}
 .kpi small{display:block;margin-top:3px;font-size:11px;color:var(--mut)}
-.rb{display:grid;grid-template-columns:minmax(80px,190px) 1fr auto;gap:8px;align-items:center;padding:4px 0}
+.rb{display:grid;grid-template-columns:minmax(80px,170px) 1fr 150px;gap:8px;align-items:center;padding:4px 0}
 .rb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rb .tr{background:#eceef1;border-radius:4px;height:10px;overflow:hidden}.rb .tr i{display:block;height:100%;background:#257de0;border-radius:0 4px 4px 0}
 .rb b{font-weight:600;font-size:13px;text-align:right;white-space:nowrap}
@@ -383,9 +383,9 @@ function painelHTML(){
     return{k:s.name,v,txt:`${brl(v)} · ${a.length}`,tip:`${s.name}\n${a.length} leads\nValor estimado: ${brl(v)}\nSem valor informado: ${a.filter(l=>!l.value).length}`}});
   const semVal=open.filter(l=>!l.value).length;
   /* responsáveis */
-  const own={};C.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";const o=own[k]||(own[k]={k,n:0,w:0,od:0,rev:0});o.n++;if(l.stage==="ganho")o.w++});
-  cur.won.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";(own[k]||(own[k]={k,n:0,w:0,od:0,rev:0})).rev+=Number(l.value)||0});
-  open.forEach(l=>{if(l.next_action_at&&new Date(l.next_action_at)<new Date()){const k=pname(l.owner)||"(sem responsável)";(own[k]||(own[k]={k,n:0,w:0,od:0,rev:0})).od++}});
+  const own={};C.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";const o=own[k]||(own[k]={k,n:0,w:0,cw:0,od:0,rev:0});o.n++;if(l.stage==="ganho")o.cw++});
+  cur.won.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";{const o=own[k]||(own[k]={k,n:0,w:0,cw:0,od:0,rev:0});o.rev+=Number(l.value)||0;o.w++}});
+  open.forEach(l=>{if(l.next_action_at&&new Date(l.next_action_at)<new Date()){const k=pname(l.owner)||"(sem responsável)";(own[k]||(own[k]={k,n:0,w:0,cw:0,od:0,rev:0})).od++}});
   /* perdas */
   const lostM={};ls.filter(l=>l.stage==="perdido"&&closedAt(l)>=start&&closedAt(l)<now).forEach(l=>{const k=l.lost_reason||"Não informado";lostM[k]=(lostM[k]||0)+1});
   const lostI=Object.entries(lostM).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({k,v:n,txt:n,tip:`${k}: ${n}`}));
@@ -409,8 +409,8 @@ function painelHTML(){
    <div class="panel"><h3>Quando os leads chegam — dia da semana</h3>${colsSVG(wd,WD,(i,v)=>`${WD[i]}\n${v} lead${v===1?"":"s"}`,360,150)}</div></div><div class="gap"></div>
   <div class="g2"><div class="panel"><h3>Valor em aberto por etapa</h3>${rbars(pl)}<div class="note">${semVal} lead${semVal===1?"":"s"} aberto${semVal===1?"":"s"} sem valor estimado — preencha o valor no lead para o pipeline ficar fiel.</div></div>
    <div class="panel"><h3>Motivos de perda <small style="font-weight:400;color:var(--mut)">(${lbl})</small></h3>${rbars(lostI)}</div></div><div class="gap"></div>
-  <div class="panel"><h3>Desempenho por responsável</h3><table><tr><th>Responsável</th><th>Leads</th><th>Vendas</th><th>Conversão</th><th>Receita</th><th>Follow-ups atrasados</th></tr>
-   ${Object.values(own).sort((a,b)=>b.rev-a.rev||b.n-a.n).map(o=>`<tr><td>${esc(o.k)}</td><td>${o.n}</td><td>${o.w}</td><td>${pct(o.w,o.n)}</td><td>${brl(o.rev)}</td><td class="${o.od?"warn":""}">${o.od}</td></tr>`).join("")||'<tr><td colspan=6 class="empty">Sem dados.</td></tr>'}</table></div>
+  <div class="panel"><h3>Desempenho por responsável</h3><table><tr><th>Responsável</th><th>Leads</th><th>Vendas</th><th>Conversão dos leads do período</th><th>Receita</th><th>Follow-ups atrasados</th></tr>
+   ${Object.values(own).sort((a,b)=>b.rev-a.rev||b.n-a.n).map(o=>`<tr><td>${esc(o.k)}</td><td>${o.n}</td><td>${o.w}</td><td>${pct(o.cw,o.n)}</td><td>${brl(o.rev)}</td><td class="${o.od?"warn":""}">${o.od}</td></tr>`).join("")||'<tr><td colspan=6 class="empty">Sem dados.</td></tr>'}</table></div>
   <div class="note">Os filtros de busca, origem, campanha e responsável acima também valem para o Painel. Vendas e receita contam pela data de fechamento; leads fechados antes desta versão usam a data da última edição.</div>`}
 function exportCSV(){
   const cols=[["Criado em",l=>fmtDT(l.created_at)],["Nome",l=>l.name],["Telefone",l=>l.phone],["Origem",l=>l.source],["Campanha",l=>l.campaign],["Anúncio",l=>l.ad],["Interesse",l=>l.interest],["Etapa",l=>stageName(l.stage)],["Valor",l=>l.value],["Responsável",l=>pname(l.owner)],["1º contato",l=>fmtDT(l.first_contact_at)],["Fechado em",l=>fmtDT(l.closed_at)],["Motivo da perda",l=>l.lost_reason],["Observações",l=>l.notes]];
