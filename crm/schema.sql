@@ -74,3 +74,8 @@ create trigger on_auth_user_created after insert on auth.users
 insert into public.profiles(id,name)
 select id, coalesce(nullif(raw_user_meta_data->>'name',''), split_part(email,'@',1)) from auth.users
 on conflict (id) do nothing;
+
+-- ===== Painel gerencial: datas de 1º contato e de fechamento =====
+-- (idempotente; rode também em bancos já existentes)
+alter table public.leads add column if not exists first_contact_at timestamptz;
+alter table public.leads add column if not exists closed_at timestamptz;

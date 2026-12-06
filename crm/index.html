@@ -64,12 +64,26 @@ label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-botto
 .login{max-width:340px;margin:12vh auto;background:#fff;padding:22px;border-radius:14px;border:1px solid var(--line)}
 .login input{width:100%;padding:10px;margin:6px 0 12px;border:1px solid #ccd1d6;border-radius:8px}
 .err{color:#a40e13;font-size:13px;min-height:18px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.g2 .panel{margin-bottom:0}.gap{height:12px}
+@media(max-width:900px){.g2{grid-template-columns:1fr}}
+.kpi small{display:block;margin-top:3px;font-size:11px;color:var(--mut)}
+.rb{display:grid;grid-template-columns:minmax(80px,190px) 1fr auto;gap:8px;align-items:center;padding:4px 0}
+.rb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rb .tr{background:#eceef1;border-radius:4px;height:10px;overflow:hidden}.rb .tr i{display:block;height:100%;background:#257de0;border-radius:0 4px 4px 0}
+.rb b{font-weight:600;font-size:13px;text-align:right;white-space:nowrap}
+.hl{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.hl b{font-size:22px;min-width:38px;text-align:right}.hl .grow{flex:1}
+.ok{color:#166534}.warn{color:#a40e13}
+.note{font-size:12px;color:var(--mut);margin-top:8px}
+#tip{position:fixed;pointer-events:none;background:#191919;color:#fff;padding:7px 10px;border-radius:6px;font-size:12px;z-index:100;display:none;max-width:260px;white-space:pre-line}
 @media(max-width:700px){.fg{grid-template-columns:1fr}.board{grid-template-columns:repeat(6,80vw)}}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <dialog id="dlg"></dialog>
+<div id="tip"></div>
 
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -171,7 +185,7 @@ function render(){
   const camps=[...new Set(st.leads.map(l=>l.campaign).filter(Boolean))].sort();
   $("#app").innerHTML=`${DEMO?'<div class="demo">MODO DEMO — dados salvos só neste navegador. Configure o Supabase em crm/config.js para uso real.</div>':""}
   <header><div class="hd"><h1>CRM InforPlay</h1>
-   <nav class="tabs">${[["funil","Funil"],["follow","Follow-ups"],["rel","Relatórios"]].map(([k,n])=>`<button class="tab ${st.tab===k?"on":""}" data-tab="${k}">${n}</button>`).join("")}</nav>
+   <nav class="tabs">${[["funil","Funil"],["follow","Follow-ups"],["painel","Painel"],["rel","Relatórios"]].map(([k,n])=>`<button class="tab ${st.tab===k?"on":""}" data-tab="${k}">${n}</button>`).join("")}</nav>
    <span class="sp"></span><button class="btn red" id="nl">+ Novo lead</button>
    ${DEMO?"":`<span style="color:#ddd">${esc(pname(st.me?.id)||st.me?.email||"")}</span><button class="btn" id="out">Sair</button>`}</div></header>
   <main>
@@ -194,6 +208,7 @@ function renderView(){
   const v=$("#view");
   if(st.tab==="funil")v.innerHTML=boardHTML(),bindBoard();
   else if(st.tab==="follow")v.innerHTML=followHTML(),bindFollow();
+  else if(st.tab==="painel")v.innerHTML=painelHTML(),bindReport();
   else v.innerHTML=reportHTML(),bindReport();
 }
 
@@ -220,6 +235,12 @@ function boardHTML(){
     const tot=items.reduce((a,l)=>a+(Number(l.value)||0),0);
     return`<div class="col" data-stage="${s.id}"><div class="colh"><span>${s.name} (${items.length})</span><small>${tot?brl(tot):""}</small></div>
      ${items.map(cardHTML).join("")||'<div class="empty">—</div>'}</div>`}).join("")}</div>`}
+function stamp(old,d){
+  const now=new Date().toISOString();
+  if(d.stage!=="novo"&&!d.first_contact_at)d.first_contact_at=now;
+  if(["ganho","perdido"].includes(d.stage)){if(!old||old.stage!==d.stage||!d.closed_at)d.closed_at=now}
+  else d.closed_at=null;
+  return d}
 async function moveLead(id,stage){
   const l=st.leads.find(x=>x.id===id);if(!l||l.stage===stage)return;
   const patch={...l,stage};
@@ -227,7 +248,7 @@ async function moveLead(id,stage){
     if(r===null)return;patch.lost_reason=LOST[Number(r)-1]||r||"Não informado"}
   if(stage==="ganho"&&!l.value){const v=prompt("Valor da venda (R$) — deixe vazio se não souber:");if(v===null)return;if(v)patch.value=parseFloat(v.replace(/\./g,"").replace(",","."))||null}
   if(["ganho","perdido"].includes(stage)){patch.next_action=null;patch.next_action_at=null}
-  await db.save(patch);
+  await db.save(stamp(l,patch));
   await db.addAct(id,"etapa",`${stageName(l.stage)} → ${stageName(stage)}${patch.lost_reason&&stage==="perdido"?` (${patch.lost_reason})`:""}`);
   await refresh()}
 function bindBoard(){
@@ -278,7 +299,132 @@ function reportHTML(){
   ${tbl("Por Campanha",grp("campaign"))}${tbl("Por Origem",grp("source"))}${tbl("Por Responsável",grp("owner"))}
   <div class="panel"><h3>Motivos de perda</h3>${Object.entries(lostBy).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<div>${esc(k)}: <b>${n}</b></div>`).join("")||'<div class="empty">Nenhuma perda registrada.</div>'}</div>
   <div class="panel"><small>Custo por lead (CPL) e ROAS exigem importar o gasto das campanhas — próxima etapa. Sem o gasto, "conversão" e "receita" por campanha já mostram quais anúncios trazem venda, não só clique.</small></div>`}
-function bindReport(){$("#days").onchange=e=>{st.days=Number(e.target.value);renderView()}}
+function bindReport(){$("#days").onchange=e=>{st.days=Number(e.target.value);renderView()};
+  if($("#csv"))$("#csv").onclick=exportCSV;
+  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{st.tab=b.dataset.goto;render()})}
+/* ============ Painel gerencial ============ */
+const DAY=864e5;
+const closedAt=l=>new Date(l.closed_at||l.updated_at||l.created_at);
+const isOpen=l=>!["ganho","perdido"].includes(l.stage);
+const median=a=>{if(!a.length)return null;a=[...a].sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+const fmtMin=m=>m==null?"—":m<60?Math.round(m)+" min":m<1440?(m/60).toFixed(1).replace(".",",")+" h":(m/1440).toFixed(1).replace(".",",")+" dias";
+const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
+function kstats(ls,a,b){
+  const inR=d=>{d=new Date(d);return d>=a&&d<b};
+  const created=ls.filter(l=>inR(l.created_at));
+  const won=ls.filter(l=>l.stage==="ganho"&&inR(closedAt(l)));
+  const rev=won.reduce((x,l)=>x+(Number(l.value)||0),0);
+  const fc=created.filter(l=>l.first_contact_at).map(l=>(new Date(l.first_contact_at)-new Date(l.created_at))/6e4);
+  const cyc=won.map(l=>(closedAt(l)-new Date(l.created_at))/DAY);
+  return {created,won,n:created.length,sales:won.length,rev,
+    conv:created.length?created.filter(l=>l.stage==="ganho").length/created.length*100:null,
+    ticket:won.length?rev/won.length:null,fc:median(fc),
+    cycle:cyc.length?cyc.reduce((x,y)=>x+y,0)/cyc.length:null}}
+function dlt(cur,prev){
+  if(prev==null||cur==null||prev===0)return"";
+  const p=(cur-prev)/Math.abs(prev)*100;if(Math.abs(p)<1)return"= igual ao período anterior";
+  return`${p>0?"▲":"▼"} ${Math.abs(Math.round(p))}% vs período anterior`}
+const tile=(l,v,d="",h="")=>`<div class="kpi"><span>${l}</span><b>${v}</b><small>${d||h}</small></div>`;
+function groupBy(arr,keyFn,top=8){
+  const m={};arr.forEach(l=>{const k=keyFn(l);const o=m[k]||(m[k]={k,n:0,q:0,w:0,rev:0});o.n++;
+    if(["orcamento","negociacao","ganho"].includes(l.stage))o.q++;
+    if(l.stage==="ganho"){o.w++;o.rev+=Number(l.value)||0}});
+  let a=Object.values(m).sort((x,y)=>y.n-x.n);
+  if(a.length>top){const rest=a.slice(top-1);a=[...a.slice(0,top-1),rest.reduce((s,x)=>({k:"Outras",n:s.n+x.n,q:s.q+x.q,w:s.w+x.w,rev:s.rev+x.rev}),{k:"Outras",n:0,q:0,w:0,rev:0})]}
+  return a}
+function rbars(items){
+  const max=Math.max(1,...items.map(i=>i.v));
+  return items.map(i=>`<div class="rb" data-tip="${esc(i.tip||"")}"><span title="${esc(i.k)}">${esc(i.k)}</span><div class="tr"><i style="width:${i.v/max*100}%"></i></div><b>${i.txt??i.v}</b></div>`).join("")||'<div class="empty">Sem dados no período.</div>'}
+function colsSVG(vals,lab,tip,w=720,h=170){
+  const pd={l:30,r:6,t:8,b:20},iw=w-pd.l-pd.r,ih=h-pd.t-pd.b,max=Math.max(1,...vals),n=vals.length,bw=iw/n,gap=Math.min(2,bw*.2);
+  let o=`<svg viewBox="0 0 ${w} ${h}" width="100%" role="img">`;
+  [...new Set([0,Math.ceil(max/2),max])].forEach(t=>{const y=pd.t+ih-t/max*ih;
+    o+=`<line x1="${pd.l}" x2="${w-pd.r}" y1="${y}" y2="${y}" stroke="#e6e9ed"/><text x="${pd.l-4}" y="${y+3}" text-anchor="end" font-size="10" fill="#666">${t}</text>`});
+  vals.forEach((v,i)=>{const x=pd.l+i*bw,bh=v/max*ih;
+    if(v)o+=`<rect x="${x+gap/2}" y="${pd.t+ih-bh}" width="${Math.max(1,bw-gap)}" height="${bh}" rx="2" fill="#257de0"/>`;
+    o+=`<rect x="${x}" y="${pd.t}" width="${bw}" height="${ih}" fill="transparent" data-tip="${esc(tip(i,v))}"/>`});
+  const k=Math.ceil(n/8);
+  lab.forEach((t,i)=>{if(i%k===0)o+=`<text x="${pd.l+i*bw+bw/2}" y="${h-5}" text-anchor="middle" font-size="10" fill="#666">${esc(t)}</text>`});
+  return o+"</svg>"}
+function painelHTML(){
+  const ls=filtered(),now=new Date(Date.now()+1);
+  const start=st.days?new Date(Date.now()-st.days*DAY):new Date(Math.min(Date.now(),...ls.map(l=>+new Date(l.created_at))));
+  const pstart=st.days?new Date(+start-st.days*DAY):null;
+  const cur=kstats(ls,start,now),prev=pstart?kstats(ls,pstart,start):null;
+  const C=cur.created,T=C.length;
+  /* leads por período */
+  const span=Math.max(1,Math.ceil((now-start)/DAY)),step=span<=45?1:span<=190?7:30,nb=Math.ceil(span/step);
+  const ser=Array(nb).fill(0);C.forEach(l=>{ser[Math.min(nb-1,Math.floor((new Date(l.created_at)-start)/(step*DAY)))]++});
+  const bl=i=>new Date(+start+i*step*DAY),dm=d=>d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});
+  const unit=step===1?"dia":step===7?"semana":"mês";
+  const serChart=colsSVG(ser,ser.map((_,i)=>dm(bl(i))),(i,v)=>`${step===1?dm(bl(i)):dm(bl(i))+" a "+dm(new Date(+bl(i)+(step-1)*DAY))}\n${v} lead${v===1?"":"s"}`);
+  /* quando chegam */
+  const hrs=Array(24).fill(0),wd=Array(7).fill(0);C.forEach(l=>{const d=new Date(l.created_at);hrs[d.getHours()]++;wd[d.getDay()]++});
+  const WD=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
+  /* funil */
+  const idx=l=>STAGES.findIndex(s=>s.id===l.stage);
+  const reach=[T,C.filter(l=>l.first_contact_at||(l.stage!=="novo"&&l.stage!=="perdido")).length,
+    ...[2,3,4].map(k=>C.filter(l=>l.stage!=="perdido"&&idx(l)>=k).length)];
+  const fn=["Leads recebidos","Atendidos","Orçamento enviado","Negociação","Venda fechada"];
+  const funil=fn.map((n,i)=>`<div class="rb" data-tip="${esc(n+"\n"+reach[i]+" de "+T+" leads")}"><span>${n}</span><div class="tr"><i style="width:${T?reach[i]/T*100:0}%"></i></div><b>${reach[i]} · ${pct(reach[i],T)}${i&&reach[i-1]?` <small style="font-weight:400;color:var(--mut)">(${pct(reach[i],reach[i-1])} da anterior)</small>`:""}</b></div>`).join("");
+  /* origem / campanha */
+  const gi=g=>g.map(o=>({k:o.k,v:o.n,txt:`${o.n} · ${o.w} venda${o.w===1?"":"s"}`,tip:`${o.k}\nLeads: ${o.n}\nChegaram a orçamento: ${o.q}\nVendas: ${o.w} (${pct(o.w,o.n)})\nReceita: ${brl(o.rev)}`}));
+  const gcamp=gi(groupBy(C,l=>l.campaign||"(sem campanha)")),gsrc=gi(groupBy(C,l=>l.source||"Outro"));
+  /* saúde operacional */
+  const open=ls.filter(isOpen),h1=Date.now()-36e5;
+  const health=[
+    [open.filter(l=>l.stage==="novo"&&new Date(l.created_at)<h1).length,"Leads novos sem atendimento há mais de 1 hora","funil"],
+    [open.filter(l=>l.next_action_at&&new Date(l.next_action_at)<new Date()).length,"Follow-ups atrasados","follow"],
+    [open.filter(l=>!l.next_action_at).length,"Leads abertos sem próxima ação","follow"],
+    [open.filter(l=>Date.now()-new Date(l.updated_at||l.created_at)>7*DAY).length,"Leads parados há mais de 7 dias sem atualização","follow"]]
+    .map(([n,t,tab])=>`<div class="hl"><b class="${n?"warn":"ok"}">${n}</b><span class="grow">${n?"⚠ ":"✓ "}${t}</span>${n?`<button class="btn sm ghost" data-goto="${tab}">Ver</button>`:""}</div>`).join("");
+  /* pipeline em aberto */
+  const pl=STAGES.slice(0,4).map(s=>{const a=open.filter(l=>l.stage===s.id);const v=a.reduce((x,l)=>x+(Number(l.value)||0),0);
+    return{k:s.name,v,txt:`${brl(v)} · ${a.length}`,tip:`${s.name}\n${a.length} leads\nValor estimado: ${brl(v)}\nSem valor informado: ${a.filter(l=>!l.value).length}`}});
+  const semVal=open.filter(l=>!l.value).length;
+  /* responsáveis */
+  const own={};C.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";const o=own[k]||(own[k]={k,n:0,w:0,od:0,rev:0});o.n++;if(l.stage==="ganho")o.w++});
+  cur.won.forEach(l=>{const k=pname(l.owner)||"(sem responsável)";(own[k]||(own[k]={k,n:0,w:0,od:0,rev:0})).rev+=Number(l.value)||0});
+  open.forEach(l=>{if(l.next_action_at&&new Date(l.next_action_at)<new Date()){const k=pname(l.owner)||"(sem responsável)";(own[k]||(own[k]={k,n:0,w:0,od:0,rev:0})).od++}});
+  /* perdas */
+  const lostM={};ls.filter(l=>l.stage==="perdido"&&closedAt(l)>=start&&closedAt(l)<now).forEach(l=>{const k=l.lost_reason||"Não informado";lostM[k]=(lostM[k]||0)+1});
+  const lostI=Object.entries(lostM).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({k,v:n,txt:n,tip:`${k}: ${n}`}));
+  const lbl=st.days?`últimos ${st.days} dias`:"todo o período";
+  return`<div class="filters"><select id="days">${[[7,"Últimos 7 dias"],[30,"Últimos 30 dias"],[90,"Últimos 90 dias"],[0,"Todo o período"]].map(([v,n])=>`<option value="${v}" ${st.days===v?"selected":""}>${n}</option>`).join("")}</select>
+   <button class="btn ghost" id="csv">⬇ Exportar leads (CSV)</button></div>
+  <div class="kpis">
+   ${tile("Leads recebidos",cur.n,prev?dlt(cur.n,prev.n):"")}
+   ${tile("Vendas fechadas",cur.sales,prev?dlt(cur.sales,prev.sales):"","fechadas no período")}
+   ${tile("Receita",brl(cur.rev),prev?dlt(cur.rev,prev.rev):"")}
+   ${tile("Conversão lead→venda",cur.conv==null?"—":cur.conv.toFixed(1)+"%","","dos leads do período (leads recentes ainda podem fechar)")}
+   ${tile("Ticket médio",cur.ticket==null?"—":brl(cur.ticket),prev?dlt(cur.ticket,prev.ticket):"")}
+   ${tile("Tempo até 1º atendimento",fmtMin(cur.fc),"","mediana — quanto menor, melhor")}
+   ${tile("Ciclo médio de venda",cur.cycle==null?"—":cur.cycle.toFixed(1).replace(".",",")+" dias","","do lead até o fechamento")}
+   ${tile("Pipeline em aberto",brl(pl.reduce((x,o)=>x+o.v,0)),"",open.length+" leads abertos")}</div>
+  <div class="panel"><h3>Leads por ${unit} <small style="font-weight:400;color:var(--mut)">(${lbl})</small></h3>${serChart}</div>
+  <div class="g2"><div class="panel"><h3>Funil de conversão</h3>${funil}<div class="note">Leads perdidos só entram em "Atendidos" se houve 1º contato registrado; nas etapas seguintes contam os que estão ou passaram por ela e não foram perdidos.</div></div>
+   <div class="panel"><h3>Saúde da operação agora</h3>${health}</div></div><div class="gap"></div>
+  <div class="g2"><div class="panel"><h3>Leads por campanha</h3>${rbars(gcamp)}</div><div class="panel"><h3>Leads por origem</h3>${rbars(gsrc)}</div></div><div class="gap"></div>
+  <div class="g2"><div class="panel"><h3>Quando os leads chegam — hora do dia</h3>${colsSVG(hrs,hrs.map((_,i)=>i+"h"),(i,v)=>`${i}h às ${i}h59\n${v} lead${v===1?"":"s"}`,360,150)}</div>
+   <div class="panel"><h3>Quando os leads chegam — dia da semana</h3>${colsSVG(wd,WD,(i,v)=>`${WD[i]}\n${v} lead${v===1?"":"s"}`,360,150)}</div></div><div class="gap"></div>
+  <div class="g2"><div class="panel"><h3>Valor em aberto por etapa</h3>${rbars(pl)}<div class="note">${semVal} lead${semVal===1?"":"s"} aberto${semVal===1?"":"s"} sem valor estimado — preencha o valor no lead para o pipeline ficar fiel.</div></div>
+   <div class="panel"><h3>Motivos de perda <small style="font-weight:400;color:var(--mut)">(${lbl})</small></h3>${rbars(lostI)}</div></div><div class="gap"></div>
+  <div class="panel"><h3>Desempenho por responsável</h3><table><tr><th>Responsável</th><th>Leads</th><th>Vendas</th><th>Conversão</th><th>Receita</th><th>Follow-ups atrasados</th></tr>
+   ${Object.values(own).sort((a,b)=>b.rev-a.rev||b.n-a.n).map(o=>`<tr><td>${esc(o.k)}</td><td>${o.n}</td><td>${o.w}</td><td>${pct(o.w,o.n)}</td><td>${brl(o.rev)}</td><td class="${o.od?"warn":""}">${o.od}</td></tr>`).join("")||'<tr><td colspan=6 class="empty">Sem dados.</td></tr>'}</table></div>
+  <div class="note">Os filtros de busca, origem, campanha e responsável acima também valem para o Painel. Vendas e receita contam pela data de fechamento; leads fechados antes desta versão usam a data da última edição.</div>`}
+function exportCSV(){
+  const cols=[["Criado em",l=>fmtDT(l.created_at)],["Nome",l=>l.name],["Telefone",l=>l.phone],["Origem",l=>l.source],["Campanha",l=>l.campaign],["Anúncio",l=>l.ad],["Interesse",l=>l.interest],["Etapa",l=>stageName(l.stage)],["Valor",l=>l.value],["Responsável",l=>pname(l.owner)],["1º contato",l=>fmtDT(l.first_contact_at)],["Fechado em",l=>fmtDT(l.closed_at)],["Motivo da perda",l=>l.lost_reason],["Observações",l=>l.notes]];
+  const q=v=>`"${String(v??"").replace(/"/g,'""').replace(/\r?\n/g," ")}"`;
+  const txt="﻿"+[cols.map(c=>q(c[0])).join(";"),...st.leads.map(l=>cols.map(c=>q(c[1](l))).join(";"))].join("\r\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv;charset=utf-8"}));
+  a.download=`leads-inforplay-${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(a.href)}
+const tip=document.getElementById("tip");
+document.addEventListener("mousemove",e=>{
+  const t=e.target.closest&&e.target.closest("[data-tip]");
+  if(!t||!t.dataset.tip){tip.style.display="none";return}
+  tip.textContent=t.dataset.tip;tip.style.display="block";
+  tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+"px";tip.style.top=(e.clientY+14)+"px"});
+
 
 /* ============ Modal do lead ============ */
 async function openLead(id){
@@ -322,7 +468,7 @@ async function openLead(id){
       lost_reason:f.stage==="perdido"?(f.lost_reason||l.lost_reason||null):null};
     if(["ganho","perdido"].includes(data.stage)){data.next_action=null;data.next_action_at=null}
     try{
-      const saved=await db.save(data);
+      const saved=await db.save(stamp(id?l:null,data));
       if(!id)await db.addAct(saved.id,"sistema",`Lead criado (${data.source}${data.campaign?" • "+data.campaign:""})`);
       else if(l.stage!==data.stage)await db.addAct(id,"etapa",`${stageName(l.stage)} → ${stageName(data.stage)}`);
       dl.close();refresh();
